@@ -77,7 +77,7 @@ export default function RocketClientsPage() {
                 href="https://command.rocketclients.com/api/marketplace/install-url?redirect=1"
                 className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-orange-500 to-red-500 px-6 py-3 text-base font-semibold text-white shadow-lg hover:shadow-orange-500/20 hover:opacity-90 transition-all"
               >
-                Start 14-Day Free Trial
+                Get Started
                 <ArrowRight className="h-5 w-5" />
               </a>
               <Link
@@ -87,31 +87,11 @@ export default function RocketClientsPage() {
                 See All Features
               </Link>
             </div>
-            <p className="mt-4 text-sm text-zinc-500 animate-fade-in stagger-4">
-              No credit card required &bull; Cancel anytime
-            </p>
           </div>
         </div>
       </section>
 
-      {/* Stats Section */}
-      <section className="relative border-y border-zinc-800/50 bg-zinc-900/20 backdrop-blur-sm">
-        <div className="mx-auto max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-2 gap-8 md:grid-cols-4">
-            {[
-              { value: '50K+', label: 'Active Businesses' },
-              { value: '100M+', label: 'Messages Sent' },
-              { value: '$2B+', label: 'Revenue Generated' },
-              { value: '4.8/5', label: 'Customer Rating' },
-            ].map((stat, i) => (
-              <div key={stat.label} className={`text-center animate-fade-in-up stagger-${i + 1}`}>
-                <div className="text-3xl font-bold text-white">{stat.value}</div>
-                <div className="mt-1 text-sm text-zinc-400">{stat.label}</div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
+      {/* 2026-12-12: the stats strip (50K+ businesses, 100M+ messages, $2B+, 4.8/5) was removed — not RocketClients' own figures. */}
 
       {/* SXO Playbook Banner */}
       <section className="py-16 border-b border-zinc-800/50">
@@ -349,7 +329,7 @@ export default function RocketClientsPage() {
                       : 'border border-zinc-700 text-white hover:bg-zinc-800'
                   }`}
                 >
-                  {plan.name === 'Agency' ? 'Contact Sales' : plan.featured ? 'Start Free Trial' : 'Get Started'}
+                  {plan.name === 'Agency' ? 'Contact Sales' : 'Get Started'}
                 </a>
               </div>
             ))}
@@ -368,7 +348,7 @@ export default function RocketClientsPage() {
         <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
           <div className="rounded-3xl bg-gradient-to-r from-orange-500 to-red-500 p-12 text-center animate-fade-in-up animate-color-shift">
             <h2 className="text-3xl font-bold text-white sm:text-4xl">Ready to Grow Your Business?</h2>
-            <p className="mt-4 text-lg text-white/90">Start your 14-day free trial today. No credit card required.</p>
+            <p className="mt-4 text-lg text-white/90">Pick the plan that fits your business and get started today.</p>
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
               <input
                 type="email"
@@ -381,7 +361,7 @@ export default function RocketClientsPage() {
                 href={`https://command.rocketclients.com/api/marketplace/install-url?redirect=1`}
                 className="w-full sm:w-auto px-8 py-3 rounded-lg bg-white text-orange-600 font-semibold hover:bg-zinc-100 transition-colors"
               >
-                Start Free Trial
+                Get Started
               </a>
             </div>
           </div>

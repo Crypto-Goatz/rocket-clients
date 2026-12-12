@@ -1,6 +1,6 @@
 # RocketClients Base Snapshot Specification
 
-> **Purpose:** This document specifies everything included in the base GHL snapshot for "Build Your Own CRM" customers. All values use GHL Custom Values for 100% personalization.
+> **Purpose:** This document specifies everything included in the base CRM snapshot for "Build Your Own CRM" customers. All values use CRM Custom Values for 100% personalization.
 
 ---
 

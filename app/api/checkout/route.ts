@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { supabaseAdmin, logActivity } from '@/lib/supabase'
-import { getFeatureByKey, getFeaturesByKeys, type Feature } from '@/lib/features'
+import { getFeatureByKey, getFeaturesByKeys, MIN_CRM_PLAN_CENTS, type Feature } from '@/lib/features'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -51,6 +51,7 @@ export async function POST(request: NextRequest) {
     let trialDays = 3
     let enabledFeatureKeys: string[] = []
     let resolvedBundle: Feature | null = null
+    let monthlyCents = 0
 
     if (bundleId) {
       const bundle = await getFeatureByKey(bundleId)
@@ -59,6 +60,7 @@ export async function POST(request: NextRequest) {
       }
       resolvedBundle = bundle
       lineItems.push({ price: bundle.stripe_price_id, quantity: 1 })
+      monthlyCents = bundle.price_cents
       trialDays = bundle.trial_days ?? 0
       enabledFeatureKeys = bundle.included_features ?? []
     } else if (features) {
@@ -68,12 +70,22 @@ export async function POST(request: NextRequest) {
         const row = found.get(key)
         if (!row || row.is_bundle) continue
         lineItems.push({ price: row.stripe_price_id, quantity: 1 })
+        monthlyCents += row.price_cents
         enabledFeatureKeys.push(key)
       }
     }
 
     if (lineItems.length === 0) {
       return NextResponse.json({ success: false, error: 'No valid features selected' }, { status: 400, headers: corsHeaders })
+    }
+
+    // Every plan here includes a CRM account, and a CRM account is only sold at $97/mo or more
+    // (owner ruling 2026-12-12). Refused before anything is created.
+    if (monthlyCents < MIN_CRM_PLAN_CENTS) {
+      return NextResponse.json({
+        success: false,
+        error: `Plans that include your own CRM account start at $${MIN_CRM_PLAN_CENTS / 100}/mo. Pick a plan on rocketclients.com/pricing, or connect the CRM you already have.`,
+      }, { status: 400, headers: corsHeaders })
     }
 
     const customer = await stripe.customers.create({

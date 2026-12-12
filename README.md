@@ -1,11 +1,11 @@
 # Rocket+CRM (RocketClients)
 
-White-label GHL CRM reseller platform. Sell GoHighLevel as Rocket+CRM with integrated Rocket+ AI Mods.
+Rocket+CRM marketing site and checkout, with integrated Rocket+ AI Mods.
 
 ## Live URLs
 
 - **Marketing Site**: https://rocketclients.com
-- **App (GHL SaaS)**: https://app.rocketclients.com
+- **App**: https://app.rocketclients.com
 
 ## Tech Stack
 

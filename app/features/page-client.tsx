@@ -230,14 +230,14 @@ export default function FeaturesPage() {
         <div className="mx-auto max-w-4xl px-4 text-center animate-fade-in-up">
           <h2 className="text-3xl font-bold text-white sm:text-4xl">Ready to Transform Your Business?</h2>
           <p className="mt-4 text-lg text-zinc-400">
-            Join thousands of businesses using RocketClients to capture leads, nurture relationships, and grow revenue.
+            Capture leads, nurture relationships, and grow revenue with RocketClients.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
             <a
               href="https://command.rocketclients.com/api/marketplace/install-url?redirect=1"
               className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-orange-500 to-red-500 px-8 py-4 font-semibold text-white hover:opacity-90 hover:shadow-lg hover:shadow-orange-500/20 transition-all"
             >
-              Start 14-Day Free Trial
+              Get Started
               <ArrowRight className="h-5 w-5" />
             </a>
             <Link
@@ -247,7 +247,6 @@ export default function FeaturesPage() {
               View Pricing
             </Link>
           </div>
-          <p className="mt-4 text-sm text-zinc-500">No credit card required &bull; Cancel anytime</p>
         </div>
       </section>
 

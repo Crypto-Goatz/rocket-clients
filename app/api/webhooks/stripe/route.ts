@@ -9,6 +9,7 @@ import Stripe from 'stripe'
 import { getStripe } from '@/lib/stripe'
 import { supabaseAdmin, logActivity } from '@/lib/supabase'
 import { createSubAccount } from '@/lib/ghl'
+import { MIN_CRM_PLAN_CENTS } from '@/lib/features'
 
 // Universal inbound webhook
 const WEBHOOK_URL =
@@ -93,47 +94,48 @@ async function handleCheckoutComplete(session: Stripe.Checkout.Session) {
     return
   }
 
+  // Is this a plan that may carry a CRM sub-account? (see crmGate)
+  // A failed subscription read THROWS: the route answers 500 and Stripe retries this event. It must not be
+  // turned into 'deferred' — a paid plan that is already active never produces the status change a deferred
+  // client otherwise waits for. Nothing has been written yet, so the retry starts clean.
+  let gate: { ok: boolean; reason: string } = { ok: false, reason: 'no subscription on the checkout session' }
+  if (typeof session.subscription === 'string') {
+    gate = crmGate(await getStripe().subscriptions.retrieve(session.subscription))
+  }
+
   // Activate client in Supabase
+  const meta: Record<string, unknown> = {
+    ...(client.metadata as object),
+    stripe_subscription_id: session.subscription,
+    stripe_customer_id: session.customer,
+    activated_at: new Date().toISOString(),
+    // 'deferred' = created later by provisionIfDeferred once the plan is paid and at/above the floor
+    crm_provision: gate.ok ? undefined : { state: 'deferred', reason: gate.reason, at: new Date().toISOString() },
+  }
   await supabaseAdmin
     .from('clients')
-    .update({
-      status: 'active',
-      metadata: {
-        ...(client.metadata as object),
-        stripe_subscription_id: session.subscription,
-        stripe_customer_id: session.customer,
-        activated_at: new Date().toISOString(),
-      },
-    } as never)
+    .update({ status: 'active', metadata: meta } as never)
     .eq('id', clientId)
 
-  // Create CRM sub-account
-  let ghlLocationId: string | null = null
-  try {
-    const subAccountResult = await createSubAccount({
-      name: client.name,
-      email: client.email || '',
-      phone: client.phone || undefined,
-      timezone: client.timezone || 'America/New_York',
-    })
-
-    if (subAccountResult.success && subAccountResult.data?.location) {
-      ghlLocationId = (subAccountResult.data.location as Record<string, string>).id || null
-
-      // Store location ID on client record
-      if (ghlLocationId) {
-        await supabaseAdmin
-          .from('clients')
-          .update({
-            ghl_location_id: ghlLocationId,
-          } as never)
-          .eq('id', clientId)
-      }
-    } else {
-      console.error('CRM sub-account creation failed:', subAccountResult.error)
+  // Create CRM sub-account — only for a paid plan at or above the floor, and never a second one
+  // (a redelivered event finds the location already stored).
+  let ghlLocationId: string | null = (client as ClientRow).ghl_location_id || null
+  if (gate.ok && !ghlLocationId) {
+    ghlLocationId = await provisionCrm(client as ClientRow)
+    if (!ghlLocationId) {
+      // Creation failed on a plan that qualifies: leave it 'deferred' so the next subscription update retries it.
+      await supabaseAdmin
+        .from('clients')
+        .update({
+          metadata: {
+            ...meta,
+            crm_provision: { state: 'deferred', reason: 'creation failed at checkout; see logs', at: new Date().toISOString() },
+          },
+        } as never)
+        .eq('id', clientId)
     }
-  } catch (err) {
-    console.error('CRM sub-account creation error:', err)
+  } else if (!gate.ok) {
+    console.log(`[crm] sub-account not created at checkout for client ${clientId}: ${gate.reason}`)
   }
 
   // Fire webhook to CRM
@@ -185,6 +187,10 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
 
   if (!client) return
 
+  // A sub-account deferred at checkout (trialing, unpaid, below the floor, or a failed create) is created on the
+  // first subscription update that finds the plan active at or above the floor — whether or not the status changed.
+  await provisionIfDeferred(client.id, subscription)
+
   // Extract features from subscription item metadata
   const features: string[] = []
   for (const item of subscription.items.data) {
@@ -223,6 +229,125 @@ async function handleSubscriptionUpdated(subscription: Stripe.Subscription) {
     ip_address: null,
     user_agent: null,
   })
+}
+
+// ============================================================
+// The CRM floor: who may get a CRM sub-account
+// ============================================================
+
+type ClientRow = {
+  id: string
+  name: string
+  email: string | null
+  phone: string | null
+  timezone: string | null
+  ghl_location_id: string | null
+  metadata: unknown
+}
+
+/** Monthly list total of a subscription, in cents (non-monthly intervals normalised to a month). */
+function monthlyListCents(sub: Stripe.Subscription): number {
+  return sub.items.data.reduce((sum, item) => {
+    const unit = item.price.unit_amount ?? 0
+    const qty = item.quantity ?? 1
+    const rec = item.price.recurring
+    if (!rec) return sum
+    const every = rec.interval_count || 1
+    const perMonth =
+      rec.interval === 'month' ? unit / every
+      : rec.interval === 'year' ? unit / (12 * every)
+      : rec.interval === 'week' ? (unit * 52) / (12 * every)
+      : (unit * 365) / (12 * every)
+    return sum + perMonth * qty
+  }, 0)
+}
+
+/**
+ * A CRM sub-account only for a PAID plan of $97/mo or more (owner ruling 2026-12-12). A trialing or
+ * unpaid subscription is deferred, not refused: the sub-account is created by the first subscription
+ * update that finds it active (provisionIfDeferred).
+ */
+function crmGate(sub: Stripe.Subscription): { ok: boolean; reason: string } {
+  const cents = Math.round(monthlyListCents(sub))
+  if (cents < MIN_CRM_PLAN_CENTS) {
+    return { ok: false, reason: `plan is $${(cents / 100).toFixed(2)}/mo, below the $${MIN_CRM_PLAN_CENTS / 100}/mo CRM floor` }
+  }
+  if (sub.status !== 'active') {
+    return { ok: false, reason: `subscription is ${sub.status}; the CRM sub-account is created when it becomes active` }
+  }
+  return { ok: true, reason: '' }
+}
+
+/**
+ * Create the deferred CRM sub-account for a client, once its subscription qualifies (crmGate).
+ * Only a client marked 'deferred' with no location is touched (clients from before 2026-12-12 carry no marker).
+ * The marker is CLAIMED atomically (deferred -> creating) before anything is created, so two Stripe events
+ * arriving together cannot both create a location.
+ */
+async function provisionIfDeferred(clientId: string, subscription: Stripe.Subscription) {
+  const { data: full } = await supabaseAdmin
+    .from('clients')
+    .select('*')
+    .eq('id', clientId)
+    .single()
+  const row = full as ClientRow | null
+  const meta = ((row?.metadata as Record<string, unknown> | null) || {}) as Record<string, unknown>
+  const marker = meta.crm_provision as { state?: string } | undefined
+  if (!row || row.ghl_location_id || marker?.state !== 'deferred') return
+
+  const gate = crmGate(subscription)
+  if (!gate.ok) {
+    console.log(`[crm] sub-account still not created for client ${row.id}: ${gate.reason}`)
+    return
+  }
+
+  const { data: claimed } = await supabaseAdmin
+    .from('clients')
+    .update({ metadata: { ...meta, crm_provision: { state: 'creating', at: new Date().toISOString() } } } as never)
+    .eq('id', row.id)
+    .eq('metadata->crm_provision->>state', 'deferred')
+    .select('id')
+  if (!claimed || claimed.length === 0) return // another event claimed it first
+
+  const loc = await provisionCrm(row)
+  await supabaseAdmin
+    .from('clients')
+    .update({
+      metadata: {
+        ...meta,
+        crm_provision: loc
+          ? { state: 'created_on_activation', at: new Date().toISOString() }
+          : { state: 'deferred', reason: 'creation failed; retried on the next subscription update', at: new Date().toISOString() },
+      },
+    } as never)
+    .eq('id', row.id)
+}
+
+/** Create the CRM sub-account and store its id. Returns the location id, or null on failure (logged). */
+async function provisionCrm(client: ClientRow): Promise<string | null> {
+  try {
+    const subAccountResult = await createSubAccount({
+      name: client.name,
+      email: client.email || '',
+      phone: client.phone || undefined,
+      timezone: client.timezone || 'America/New_York',
+    })
+
+    if (subAccountResult.success && subAccountResult.data?.location) {
+      const id = (subAccountResult.data.location as Record<string, string>).id || null
+      if (id) {
+        await supabaseAdmin
+          .from('clients')
+          .update({ ghl_location_id: id } as never)
+          .eq('id', client.id)
+      }
+      return id
+    }
+    console.error('CRM sub-account creation failed:', subAccountResult.error)
+  } catch (err) {
+    console.error('CRM sub-account creation error:', err)
+  }
+  return null
 }
 
 // ============================================================

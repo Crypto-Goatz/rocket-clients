@@ -1,7 +1,7 @@
 {
   "name": "rocket-clients",
   "version": "1.0.0",
-  "description": "Rocket+CRM - White-label GHL CRM Reseller Platform",
+  "description": "Rocket+CRM marketing site and checkout",
   "private": true,
   "scripts": {
     "dev": "next dev",

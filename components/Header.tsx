@@ -217,7 +217,7 @@ export function Header() {
               href="https://command.rocketclients.com/api/marketplace/install-url?redirect=1"
               className="px-5 py-2.5 text-sm font-semibold text-white bg-gradient-to-r from-orange-500 to-red-500 rounded-lg hover:shadow-lg hover:shadow-orange-500/20 hover:opacity-90 transition-all"
             >
-              Start Free Trial
+              Get Started
             </a>
           </div>
 
@@ -286,7 +286,7 @@ export function Header() {
                 href="https://command.rocketclients.com/api/marketplace/install-url?redirect=1"
                 className="block w-full px-4 py-3 text-center text-base font-semibold text-white bg-gradient-to-r from-orange-500 to-red-500 rounded-xl hover:opacity-90 transition-opacity"
               >
-                Start Free Trial
+                Get Started
               </a>
             </div>
           </div>

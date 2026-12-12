@@ -46,7 +46,7 @@ function WelcomeContent() {
             {
               icon: Clock,
               title: 'Account Provisioning',
-              description: 'Your CRM workspace is being created (1-2 minutes)',
+              description: 'Your CRM workspace is created once your first payment clears',
               color: 'text-cyan-400',
               bgColor: 'bg-cyan-500/10 border-cyan-500/20',
             },

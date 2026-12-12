@@ -35,7 +35,7 @@ export default function SuccessPage() {
             <h2 className="text-lg font-semibold text-white mb-6">What happens next:</h2>
             <div className="space-y-6">
               {[
-                { icon: Clock, title: 'Account Creation (1-2 minutes)', desc: 'Your CRM sub-account is being created automatically with all your selected features.' },
+                { icon: Clock, title: 'Account Creation', desc: 'Your CRM sub-account is created automatically with your plan\'s features once your first payment clears.' },
                 { icon: Mail, title: 'Confirmation Email', desc: 'You\'ll receive a receipt and welcome guide. Click below to install RocketClients into your CRM sub-account.' },
                 { icon: Zap, title: 'Start Using Your CRM', desc: 'Log in, complete the setup wizard, and start growing your business with RocketClients!' },
               ].map((step) => (

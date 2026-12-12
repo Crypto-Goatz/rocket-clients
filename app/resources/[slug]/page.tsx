@@ -239,7 +239,7 @@ export default async function ToolPage({
                 href="https://command.rocketclients.com/api/marketplace/install-url?redirect=1"
                 className="inline-flex items-center gap-2 px-8 py-4 rounded-xl bg-white text-orange-600 font-bold text-lg hover:bg-zinc-100 transition-colors"
               >
-                Start Free Trial
+                Get Started
                 <ArrowRight className="h-5 w-5" />
               </a>
               {!tool.featured && (
