@@ -8,12 +8,8 @@ import { headers } from 'next/headers'
 import Stripe from 'stripe'
 import { getStripe } from '@/lib/stripe'
 import { supabaseAdmin, logActivity } from '@/lib/supabase'
-import { createSubAccount } from '@/lib/ghl'
+import { createSubAccount, fireInboundWebhook } from '@/lib/ghl'
 import { MIN_CRM_PLAN_CENTS } from '@/lib/features'
-
-// Universal inbound webhook
-const WEBHOOK_URL =
-  'https://services.leadconnectorhq.com/hooks/6MSqx0trfxgLxeHBJE1k/webhook-trigger/888494a8-27e2-4a7d-b3fc-e56243dc86be'
 
 export async function POST(req: NextRequest) {
   try {
@@ -138,21 +134,39 @@ async function handleCheckoutComplete(session: Stripe.Checkout.Session) {
     console.log(`[crm] sub-account not created at checkout for client ${clientId}: ${gate.reason}`)
   }
 
+  // The Stripe customer is created by Checkout itself (since 2026-12-13): fill in the name and phone the
+  // checkout form collected where Checkout left them empty, and label it. Best effort: never fails the event.
+  if (typeof session.customer === 'string') {
+    try {
+      const settings = (client.settings as Record<string, unknown>) || {}
+      const existing = await getStripe().customers.retrieve(session.customer)
+      const has = existing && !('deleted' in existing && existing.deleted) ? (existing as Stripe.Customer) : null
+      await getStripe().customers.update(session.customer, {
+        ...(has && !has.name && client.name ? { name: client.name } : {}),
+        ...(has && !has.phone && client.phone ? { phone: client.phone } : {}),
+        metadata: {
+          source: 'rocketclients_checkout',
+          client_id: clientId,
+          features: Array.isArray(settings.enabled_features) ? (settings.enabled_features as string[]).join(',') : '',
+          bundle_id: typeof settings.bundle_id === 'string' ? settings.bundle_id : '',
+        },
+      })
+    } catch (err) {
+      console.error('[stripe] customer details not updated after checkout:', err)
+    }
+  }
+
   // Fire webhook to CRM
-  fetch(WEBHOOK_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      event: 'checkout_completed',
-      client_id: clientId,
-      email: client.email,
-      name: client.name,
-      ghl_location_id: ghlLocationId,
-      stripe_subscription_id: session.subscription,
-      features: (client.settings as Record<string, unknown>)?.enabled_features || [],
-      timestamp: new Date().toISOString(),
-    }),
-  }).catch((err) => console.error('Webhook fire failed:', err))
+  void fireInboundWebhook({
+    event: 'checkout_completed',
+    client_id: clientId,
+    email: client.email,
+    name: client.name,
+    ghl_location_id: ghlLocationId,
+    stripe_subscription_id: session.subscription,
+    features: (client.settings as Record<string, unknown>)?.enabled_features || [],
+    timestamp: new Date().toISOString(),
+  })
 
   // Log activity
   await logActivity({

@@ -3,13 +3,16 @@
 // ============================================================
 // Receives form submissions and creates contacts in GHL
 // Supports CORS for cross-origin embeds
+//
+// The caller never picks the CRM workflow or the tags: the workflow comes from the
+// server-side form settings (lib/forms.ts) and caller tags pass only if they are on
+// the allow-list there. Everything else a caller sends is dropped.
 // ============================================================
 
 import { NextRequest, NextResponse } from 'next/server'
-import { captureLeadToGHL, type LeadCaptureData } from '@/lib/ghl'
-
-// Universal inbound webhook — fires on every lead capture
-const WEBHOOK_URL = 'https://services.leadconnectorhq.com/hooks/6MSqx0trfxgLxeHBJE1k/webhook-trigger/888494a8-27e2-4a7d-b3fc-e56243dc86be'
+import { captureLeadToGHL, fireInboundWebhook, type LeadCaptureData } from '@/lib/ghl'
+import { FORM_CONFIGS, allowedCallerTags, tagValue } from '@/lib/forms'
+import { checkRateLimit, clientIp } from '@/lib/rate-limit'
 
 // CORS headers for cross-origin embeds
 const corsHeaders = {
@@ -35,47 +38,20 @@ function isValidPhone(phone: string): boolean {
   return /^\+?\d{10,15}$/.test(cleaned)
 }
 
-// Rate limiting (simple in-memory for now)
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>()
-const RATE_LIMIT = 10 // requests per window
+const RATE_LIMIT = 10 // requests per window, per IP, per instance (lib/rate-limit.ts)
 const RATE_WINDOW = 60 * 1000 // 1 minute
 
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now()
-  const record = rateLimitMap.get(ip)
-
-  if (!record || now > record.resetAt) {
-    rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_WINDOW })
-    return true
-  }
-
-  if (record.count >= RATE_LIMIT) {
-    return false
-  }
-
-  record.count++
-  return true
+/** A short plain-text field from the body, or undefined. */
+function text(v: unknown, max: number): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const t = v.trim().slice(0, max)
+  return t || undefined
 }
-
-// Clean old rate limit entries periodically
-setInterval(() => {
-  const now = Date.now()
-  for (const [ip, record] of rateLimitMap.entries()) {
-    if (now > record.resetAt) {
-      rateLimitMap.delete(ip)
-    }
-  }
-}, 60 * 1000)
 
 export async function POST(request: NextRequest) {
   try {
-    // Get client IP for rate limiting
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0] ||
-               request.headers.get('x-real-ip') ||
-               'unknown'
-
     // Check rate limit
-    if (!checkRateLimit(ip)) {
+    if (!checkRateLimit('leads', clientIp(request), RATE_LIMIT, RATE_WINDOW)) {
       return NextResponse.json(
         { success: false, error: 'Too many requests. Please try again later.' },
         { status: 429, headers: corsHeaders }
@@ -85,40 +61,40 @@ export async function POST(request: NextRequest) {
     // Parse request body
     const body = await request.json()
 
-    // Extract and validate fields
-    const {
-      firstName,
-      lastName,
-      name,
-      email,
-      phone,
-      source,
-      tags,
-      workflowId,
-      customFields,
-      // UTM parameters
-      utmSource,
-      utmMedium,
-      utmCampaign,
-      // Form metadata
-      formId,
-      pageUrl,
-    } = body as {
-      firstName?: string
-      lastName?: string
-      name?: string
-      email?: string
-      phone?: string
-      source?: string
-      tags?: string[]
-      workflowId?: string
-      customFields?: Record<string, string>
-      utmSource?: string
-      utmMedium?: string
-      utmCampaign?: string
-      formId?: string
-      pageUrl?: string
+    // Extract and validate fields. workflowId and tags from the body are NOT trusted (see top of file).
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
+    const firstName = text(b.firstName, 80)
+    const lastName = text(b.lastName, 80)
+    const name = text(b.name, 160)
+    const email = typeof b.email === 'string' ? b.email.trim().slice(0, 254) : undefined
+    const phone = text(b.phone, 32)
+    const formId = tagValue(b.formId, 60)
+    const source = tagValue(b.source, 80)
+    const utmSource = tagValue(b.utmSource, 60)
+    const utmMedium = tagValue(b.utmMedium, 60)
+    const utmCampaign = tagValue(b.utmCampaign, 60)
+    const customFields =
+      b.customFields && typeof b.customFields === 'object' && !Array.isArray(b.customFields)
+        ? (b.customFields as Record<string, string>)
+        : undefined
+
+    let pagePath: string | undefined
+    if (typeof b.pageUrl === 'string') {
+      try {
+        pagePath = tagValue(new URL(b.pageUrl).pathname, 120)
+      } catch {
+        pagePath = undefined
+      }
     }
+
+    const { kept: callerTags, dropped } = allowedCallerTags(b.tags)
+    if (dropped > 0) {
+      console.warn(`[leads] dropped ${dropped} tag(s) not on the allow-list (lib/forms.ts), form=${formId || '-'}`)
+    }
+    if (b.workflowId) {
+      console.warn(`[leads] ignored a workflowId sent by the caller, form=${formId || '-'}; workflows come from FORM_CONFIGS`)
+    }
+    const workflowId = formId && Object.hasOwn(FORM_CONFIGS, formId) ? FORM_CONFIGS[formId].workflowId : undefined
 
     // Validate required field: email
     if (!email || !isValidEmail(email)) {
@@ -154,9 +130,9 @@ export async function POST(request: NextRequest) {
       phone: phone?.replace(/[\s\-\(\)\.]/g, ''),
       source: source || (formId ? `Rocket Form: ${formId}` : 'Rocket Form'),
       tags: [
-        ...(tags || []),
+        ...callerTags,
         formId ? `form:${formId}` : undefined,
-        pageUrl ? `page:${new URL(pageUrl).pathname}` : undefined,
+        pagePath ? `page:${pagePath}` : undefined,
       ].filter(Boolean) as string[],
       workflowId,
       customFields,
@@ -179,21 +155,17 @@ export async function POST(request: NextRequest) {
     const contactId = result.data?.contact?.id
 
     // Fire universal inbound webhook (non-blocking)
-    fetch(WEBHOOK_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contactId,
-        email: leadData.email,
-        firstName: leadData.firstName,
-        lastName: leadData.lastName,
-        phone: leadData.phone,
-        source: leadData.source,
-        tags: leadData.tags,
-        tool: tags?.find((t: string) => t.startsWith('tool:'))?.replace('tool:', '') || null,
-        timestamp: new Date().toISOString(),
-      }),
-    }).catch((err) => console.error('Webhook fire failed:', err))
+    void fireInboundWebhook({
+      contactId,
+      email: leadData.email,
+      firstName: leadData.firstName,
+      lastName: leadData.lastName,
+      phone: leadData.phone,
+      source: leadData.source,
+      tags: leadData.tags,
+      tool: callerTags.find((t) => t.startsWith('tool:'))?.replace('tool:', '') || null,
+      timestamp: new Date().toISOString(),
+    })
 
     // Success response
     return NextResponse.json(

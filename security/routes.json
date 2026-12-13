@@ -1,0 +1,28 @@
+{
+  "_about": "Every API route of rocket-clients (rocketclients.com, 180crm.com) and who may call it. Checked on every build by scripts/check-route-auth.mjs; a route missing here fails the deploy. This site has no sign-in: four routes are public forms/catalogues, one is Stripe's signed webhook.",
+  "markers": {
+    "signed-webhook": ["stripe\\.webhooks\\.constructEvent\\(", "constructEvent\\("]
+  },
+  "routes": {
+    "app/api/checkout/route.ts": {
+      "access": "public",
+      "why": "Anyone buying a plan starts a checkout here (pricing page). Per-IP rate limit (lib/rate-limit.ts); prices come from the DB, never the caller; plans under the $97 CRM floor are refused; no Stripe customer is created until Stripe Checkout completes. It does write one 'pending' clients row per accepted call."
+    },
+    "app/api/embed/route.ts": {
+      "access": "public",
+      "why": "Settings for the embeddable lead form (public/embed/rocket-form.js) on any site. Returns only the public part of lib/forms.ts FORM_CONFIGS (no workflow ids) and, with includeCustomValues=true, only the CRM custom values listed in PUBLIC_CUSTOM_VALUE_KEYS."
+    },
+    "app/api/features/route.ts": {
+      "access": "public",
+      "why": "The public price list for /pricing: plans at or above the CRM floor, Stripe ids and trial lengths stripped."
+    },
+    "app/api/leads/route.ts": {
+      "access": "public",
+      "why": "The public lead form (site resource pages + the embeddable widget). Creates a contact in the house CRM location. The caller cannot choose the CRM workflow (taken from FORM_CONFIGS server-side) or arbitrary tags (allow-list in lib/forms.ts); prefixed tag values are sanitised; per-IP rate limit; inbound webhook URL from env CRM_INBOUND_WEBHOOK_URL."
+    },
+    "app/api/webhooks/stripe/route.ts": {
+      "access": "signed-webhook",
+      "why": "Stripe events. stripe.webhooks.constructEvent over the raw body with STRIPE_WEBHOOK_SECRET; refuses when the secret is unset or the signature is missing/invalid."
+    }
+  }
+}

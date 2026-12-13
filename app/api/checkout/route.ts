@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe'
 import { supabaseAdmin, logActivity } from '@/lib/supabase'
 import { getFeatureByKey, getFeaturesByKeys, MIN_CRM_PLAN_CENTS, type Feature } from '@/lib/features'
+import { checkRateLimit, clientIp } from '@/lib/rate-limit'
+
+// Anyone may start a checkout, so: a per-IP limit, and no Stripe customer is made here —
+// Stripe Checkout creates it only when the buyer completes payment (the webhook then names it).
+const RATE_LIMIT = 5 // checkouts per window, per IP, per instance
+const RATE_WINDOW = 10 * 60 * 1000 // 10 minutes
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -29,6 +35,10 @@ function isValidEmail(email: string): boolean {
 
 export async function POST(request: NextRequest) {
   try {
+    if (!checkRateLimit('checkout', clientIp(request), RATE_LIMIT, RATE_WINDOW)) {
+      return NextResponse.json({ success: false, error: 'Too many requests. Please try again in a few minutes.' }, { status: 429, headers: corsHeaders })
+    }
+
     const body = await request.json()
     const { email, name, phone, features, bundleId, promoCode } = body as {
       email?: string
@@ -88,17 +98,6 @@ export async function POST(request: NextRequest) {
       }, { status: 400, headers: corsHeaders })
     }
 
-    const customer = await stripe.customers.create({
-      email: email.toLowerCase(),
-      name: name || undefined,
-      phone: phone || undefined,
-      metadata: {
-        source: 'rocketclients_checkout',
-        features: enabledFeatureKeys.join(','),
-        bundle_id: bundleId || '',
-      },
-    })
-
     const slug = generateSlug(name || email.split('@')[0])
     const { data: client, error: clientError } = await supabaseAdmin
       .from('clients')
@@ -118,7 +117,7 @@ export async function POST(request: NextRequest) {
           promo_code: promoCode || null,
         },
         metadata: {
-          stripe_customer_id: customer.id,
+          // stripe_customer_id is written by the webhook when the checkout completes
           signup_date: new Date().toISOString(),
         },
         contact_count: 0,
@@ -130,12 +129,11 @@ export async function POST(request: NextRequest) {
 
     if (clientError || !client) {
       console.error('Client creation error:', clientError)
-      await stripe.customers.del(customer.id)
       return NextResponse.json({ success: false, error: 'Failed to create account' }, { status: 500, headers: corsHeaders })
     }
 
     const session = await stripe.checkout.sessions.create({
-      customer: customer.id,
+      customer_email: email.toLowerCase(),
       mode: 'subscription',
       payment_method_types: ['card'],
       line_items: lineItems,

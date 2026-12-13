@@ -54,6 +54,37 @@ export interface GHLResponse<T> {
 // API Helpers
 // ============================================================
 
+/**
+ * Every id that goes into a CRM URL is encoded, so a value can never add a path segment or a query.
+ * '.' and '..' survive encoding (and URL parsers treat %2e the same), so they are refused outright.
+ */
+function seg(v: string): string {
+  const s = String(v ?? '')
+  if (!s || /^(\.|%2e){1,2}$/i.test(s)) throw new Error(`refusing CRM path segment ${JSON.stringify(s)}`)
+  return encodeURIComponent(s)
+}
+
+/**
+ * Post an event to the house location's universal inbound webhook. The trigger URL lives ONLY in the
+ * CRM_INBOUND_WEBHOOK_URL env var (not in this public repo). Never throws; a missing URL is logged loudly.
+ */
+export function fireInboundWebhook(payload: Record<string, unknown>): Promise<void> {
+  const url = process.env.CRM_INBOUND_WEBHOOK_URL
+  if (!url) {
+    console.error('[crm] CRM_INBOUND_WEBHOOK_URL is not set — inbound webhook NOT fired for event:', payload.event || 'lead_captured')
+    return Promise.resolve()
+  }
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+    .then((res) => {
+      if (!res.ok) console.error(`[crm] inbound webhook answered HTTP ${res.status}`)
+    })
+    .catch((err) => console.error('[crm] inbound webhook fire failed:', err))
+}
+
 async function ghlRequest<T>(
   endpoint: string,
   options: {
@@ -116,7 +147,7 @@ export async function updateContact(
   contactId: string,
   updates: Partial<GHLContact>
 ): Promise<GHLResponse<{ contact: GHLContact }>> {
-  return ghlRequest(`/contacts/${contactId}`, {
+  return ghlRequest(`/contacts/${seg(contactId)}`, {
     method: 'PUT',
     body: updates,
   })
@@ -126,7 +157,7 @@ export async function addTagsToContact(
   contactId: string,
   tags: string[]
 ): Promise<GHLResponse<{ tags: string[] }>> {
-  return ghlRequest(`/contacts/${contactId}/tags`, {
+  return ghlRequest(`/contacts/${seg(contactId)}/tags`, {
     method: 'POST',
     body: { tags },
   })
@@ -136,14 +167,14 @@ export async function searchContacts(
   query: string
 ): Promise<GHLResponse<{ contacts: GHLContact[] }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/contacts/search?locationId=${locationId}&query=${encodeURIComponent(query)}`)
+  return ghlRequest(`/contacts/search?locationId=${seg(locationId)}&query=${encodeURIComponent(query)}`)
 }
 
 export async function getContactByEmail(
   email: string
 ): Promise<GHLResponse<{ contacts: GHLContact[] }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/contacts/?locationId=${locationId}&email=${encodeURIComponent(email)}`)
+  return ghlRequest(`/contacts/?locationId=${seg(locationId)}&email=${encodeURIComponent(email)}`)
 }
 
 // ============================================================
@@ -154,7 +185,7 @@ export async function addContactToWorkflow(
   contactId: string,
   workflowId: string
 ): Promise<GHLResponse<{ success: boolean }>> {
-  return ghlRequest(`/contacts/${contactId}/workflow/${workflowId}`, {
+  return ghlRequest(`/contacts/${seg(contactId)}/workflow/${seg(workflowId)}`, {
     method: 'POST',
     body: {},
   })
@@ -162,7 +193,7 @@ export async function addContactToWorkflow(
 
 export async function listWorkflows(): Promise<GHLResponse<{ workflows: Array<{ id: string; name: string }> }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/workflows/?locationId=${locationId}`)
+  return ghlRequest(`/workflows/?locationId=${seg(locationId)}`)
 }
 
 // ============================================================
@@ -171,7 +202,7 @@ export async function listWorkflows(): Promise<GHLResponse<{ workflows: Array<{ 
 
 export async function getCustomValues(): Promise<GHLResponse<{ customValues: GHLCustomValue[] }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/locations/${locationId}/customValues`)
+  return ghlRequest(`/locations/${seg(locationId)}/customValues`)
 }
 
 export async function updateCustomValue(
@@ -179,7 +210,7 @@ export async function updateCustomValue(
   value: string
 ): Promise<GHLResponse<{ customValue: GHLCustomValue }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/locations/${locationId}/customValues/${customValueId}`, {
+  return ghlRequest(`/locations/${seg(locationId)}/customValues/${seg(customValueId)}`, {
     method: 'PUT',
     body: { value },
   })
@@ -191,14 +222,14 @@ export async function updateCustomValue(
 
 export async function getLocationTags(): Promise<GHLResponse<{ tags: Array<{ id: string; name: string }> }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/locations/${locationId}/tags`)
+  return ghlRequest(`/locations/${seg(locationId)}/tags`)
 }
 
 export async function createLocationTag(
   name: string
 ): Promise<GHLResponse<{ tag: { id: string; name: string } }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/locations/${locationId}/tags`, {
+  return ghlRequest(`/locations/${seg(locationId)}/tags`, {
     method: 'POST',
     body: { name },
   })
@@ -232,7 +263,7 @@ export async function createOpportunity(opportunity: {
 
 export async function getCalendars(): Promise<GHLResponse<{ calendars: Array<{ id: string; name: string }> }>> {
   const { locationId } = getCredentials()
-  return ghlRequest(`/calendars/?locationId=${locationId}`)
+  return ghlRequest(`/calendars/?locationId=${seg(locationId)}`)
 }
 
 export async function createAppointment(appointment: {
@@ -295,14 +326,14 @@ export async function sendEmail(
 
 export async function listSnapshots(): Promise<GHLResponse<{ snapshots: Array<{ id: string; name: string }> }>> {
   const { agencyId } = getCredentials()
-  return ghlRequest(`/snapshots/?companyId=${agencyId}`, { useAgencyPit: true })
+  return ghlRequest(`/snapshots/?companyId=${seg(agencyId)}`, { useAgencyPit: true })
 }
 
 export async function getSnapshotShareLink(
   snapshotId: string
 ): Promise<GHLResponse<{ shareLink: string }>> {
   const { agencyId } = getCredentials()
-  return ghlRequest(`/snapshots/share-link?companyId=${agencyId}&snapshotId=${snapshotId}`, {
+  return ghlRequest(`/snapshots/share-link?companyId=${seg(agencyId)}&snapshotId=${seg(snapshotId)}`, {
     useAgencyPit: true,
   })
 }

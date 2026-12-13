@@ -5,7 +5,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/check-route-auth.mjs && next build",
+    "check:routes": "node scripts/check-route-auth.mjs",
     "start": "next start",
     "lint": "next lint"
   },
